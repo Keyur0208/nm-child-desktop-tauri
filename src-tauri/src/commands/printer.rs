@@ -51,7 +51,13 @@ pub fn get_default_printer_internal() -> String {
 #[cfg(target_os = "macos")]
 pub fn get_default_printer_internal() -> String {
     use std::process::Command;
-    if let Ok(output) = Command::new("lpstat").arg("-d").output() {
+    let lpstat = if std::path::Path::new("/usr/bin/lpstat").exists() {
+        "/usr/bin/lpstat"
+    } else {
+        "lpstat"
+    };
+
+    if let Ok(output) = Command::new(lpstat).arg("-d").output() {
         let text = String::from_utf8_lossy(&output.stdout);
         // Format: "system default destination: HP_LaserJet_Pro"
         if let Some(dest) = text.split("system default destination:").nth(1) {
@@ -149,9 +155,14 @@ pub fn list_printers_windows() -> Vec<PrinterInfo> {
 pub fn list_printers_macos() -> Vec<PrinterInfo> {
     use std::process::Command;
     let default_printer = get_default_printer_internal();
+    let lpstat = if std::path::Path::new("/usr/bin/lpstat").exists() {
+        "/usr/bin/lpstat"
+    } else {
+        "lpstat"
+    };
     let mut printers = Vec::new();
 
-    if let Ok(output) = Command::new("lpstat").arg("-p").output() {
+    if let Ok(output) = Command::new(lpstat).arg("-p").output() {
         let text = String::from_utf8_lossy(&output.stdout);
         for line in text.lines() {
             // Line format: "printer Printer_Name is idle.  enabled since..."
@@ -307,6 +318,10 @@ fn execute_windows_print_pdf(pdf_bytes: &[u8], printer_name: &str) -> Result<(),
         .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_cmd])
         .output();
 
+    // Print/PrintTo may hand the file to an already-running PDF application
+    // after Start-Process returns. Keep the file available briefly so the
+    // application can read it before cleanup.
+    std::thread::sleep(std::time::Duration::from_secs(5));
     let _ = fs::remove_file(&pdf_path);
 
     match output {
@@ -339,7 +354,7 @@ fn execute_mac_print_bytes(pdf_bytes: &[u8], printer_name: &str) -> Result<(), S
         cmd.arg("-d").arg(printer_name);
     }
     // Ensure receipts and documents scale to printable boundaries cleanly
-    cmd.arg("-o").arg("fit-to-page");
+    cmd.arg("-o").arg("fit-to-page").arg("-");
     cmd.stdin(Stdio::piped());
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
