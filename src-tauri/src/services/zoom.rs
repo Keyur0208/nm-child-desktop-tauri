@@ -181,8 +181,15 @@ pub fn get_zoom_init_script() -> &'static str {
                 var z = parseFloat(saved);
                 if (!isNaN(z) && z >= 0.50 && z <= 2.50) {
                     window.__NM_DESKTOP_ZOOM__ = z;
-                    if (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function') {
-                        window.__TAURI_INTERNALS__.invoke('set_zoom_level', { zoom: z });
+                    var canInvokeNativeZoom =
+                        (window.location.protocol === 'tauri:' ||
+                            window.location.protocol === 'https:' &&
+                                (window.location.hostname === 'localhost' ||
+                                    window.location.hostname === '127.0.0.1'));
+                    if (canInvokeNativeZoom &&
+                        window.__TAURI_INTERNALS__ &&
+                        typeof window.__TAURI_INTERNALS__.invoke === 'function') {
+                        window.__TAURI_INTERNALS__.invoke('set_zoom_level', { zoom: z }).catch(function() {});
                     }
                 }
             }

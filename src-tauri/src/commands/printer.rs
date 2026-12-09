@@ -340,8 +340,9 @@ fn execute_windows_print_pdf(pdf_bytes: &[u8], printer_name: &str) -> Result<(),
 
 #[cfg(target_os = "macos")]
 fn execute_mac_print_bytes(pdf_bytes: &[u8], printer_name: &str) -> Result<(), String> {
-    use std::io::Write;
+    use std::fs;
     use std::process::{Command, Stdio};
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     let lp_bin = if std::path::Path::new("/usr/bin/lp").exists() {
         "/usr/bin/lp"
@@ -349,29 +350,28 @@ fn execute_mac_print_bytes(pdf_bytes: &[u8], printer_name: &str) -> Result<(), S
         "lp"
     };
 
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let pdf_path = std::env::temp_dir().join(format!("homs-temp-{}.pdf", now_ms));
+    fs::write(&pdf_path, pdf_bytes)
+        .map_err(|e| format!("Failed to write temporary PDF for macOS printing: {}", e))?;
+
     let mut cmd = Command::new(lp_bin);
     if !printer_name.is_empty() {
         cmd.arg("-d").arg(printer_name);
     }
-    // Ensure receipts and documents scale to printable boundaries cleanly
-    cmd.arg("-o").arg("fit-to-page").arg("-");
-    cmd.stdin(Stdio::piped());
+    // Let CUPS scale the complete PDF to the printable page area.
+    cmd.arg("-o").arg("fit-to-page").arg(&pdf_path);
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to spawn macOS lp command ({}): {}", lp_bin, e))?;
-
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(pdf_bytes)
-            .map_err(|e| format!("Failed to stream PDF bytes to lp stdin: {}", e))?;
-    }
-
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("Failed to wait for macOS lp command: {}", e))?;
+    let output = cmd.output();
+    let _ = fs::remove_file(&pdf_path);
+    let output = output.map_err(|e| {
+        format!("Failed to run macOS lp command ({}): {}", lp_bin, e)
+    })?;
 
     if output.status.success() {
         let stdout = String::from_utf8_lossy(&output.stdout);
